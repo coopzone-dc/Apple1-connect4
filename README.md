@@ -1,4 +1,4 @@
-# Connect Four for Apple-1 Pico
+# Connect Four for Apple-1
 
 A text-mode Connect Four game written in 6502 assembly for the Apple-1 PIA keyboard and display. It uses only standard NMOS 6502 instructions. The default load and run address is `$1000`, clear of WozMon's `$0200` input buffer.
 
