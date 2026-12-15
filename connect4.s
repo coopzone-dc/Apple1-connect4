@@ -175,7 +175,7 @@ quit:
 restart:
     JMP start
 
-; Search 2, 3, or 4 plies using minimax. Center-first move ordering breaks ties.
+; Search 2, 3, or 4 plies using minimax and a line-threat evaluator.
 computer_move:
     LDA #2
     STA player
@@ -190,8 +190,8 @@ computer_move:
     STA column
     RTS
 
-; Recursive minimax. Scores are 2 for a computer win, 0 for a human win,
-; and 1 for a draw or a position beyond the selected lookahead depth.
+; Recursive minimax. Computer wins score 255, human wins 0, and draws 128.
+; Unresolved leaf positions are scored by open two-, three-, and four-cell lines.
 minimax:
     INC search_ply
     LDY search_ply
@@ -245,7 +245,7 @@ search_legal:
     LDA player
     CMP #2
     BNE search_human_wins
-    LDA #2
+    LDA #255
     BNE search_save_score
 search_human_wins:
     LDA #0
@@ -267,7 +267,8 @@ search_not_win:
     STA player
     JMP search_restore
 search_leaf:
-    LDA #1
+    JSR eval_board
+    JMP search_save_score
 search_save_score:
     STA search_result
 search_restore:
@@ -329,7 +330,7 @@ search_done:
     LDY search_ply
     LDA frame_found,Y
     BNE search_return_best
-    LDA #1
+    LDA #128
     STA search_result
     JMP search_return
 search_return_best:
@@ -337,6 +338,96 @@ search_return_best:
     STA search_result
 search_return:
     DEC search_ply
+    RTS
+
+; Score open four-cell windows from the computer's point of view.
+; Windows containing both players score nothing. Open singles, pairs, and
+; triples are worth 0, 3, and 12 points; each side is capped at 100.
+; Return 128 for equality, with lower values favoring X and higher favoring O.
+eval_board:
+    LDA #0
+    STA eval_cpu
+    STA eval_human
+    LDX #0
+eval_window:
+    STX eval_win
+    LDA win_start,X
+    STA eval_index
+    LDA #0
+    STA eval_cc
+    STA eval_hc
+    LDY #4
+    LDA win_step,X
+    STA eval_step
+eval_cell:
+    LDX eval_index
+    LDA board,X
+    BEQ eval_empty
+    CMP #2
+    BEQ eval_is_cpu
+    INC eval_hc
+    JMP eval_advance
+eval_is_cpu:
+    INC eval_cc
+    JMP eval_advance
+eval_empty:
+eval_advance:
+    LDA eval_index
+    CLC
+    ADC eval_step
+    STA eval_index
+    DEY
+    BNE eval_cell
+    LDA eval_cc
+    BEQ eval_human_line
+    LDA eval_hc
+    BNE eval_next_window
+    LDA eval_cc
+    JSR eval_weight
+    CLC
+    ADC eval_cpu
+    CMP #101
+    BCC eval_store_cpu
+    LDA #100
+eval_store_cpu:
+    STA eval_cpu
+    JMP eval_next_window
+eval_human_line:
+    LDA eval_hc
+    BEQ eval_next_window
+    JSR eval_weight
+    CLC
+    ADC eval_human
+    CMP #101
+    BCC eval_store_human
+    LDA #100
+eval_store_human:
+    STA eval_human
+eval_next_window:
+    LDX eval_win
+    INX
+    CPX #69
+    BNE eval_window
+    LDA eval_cpu
+    SEC
+    SBC eval_human
+    CLC
+    ADC #128
+    RTS
+
+; A = number of pieces in an uncontested window; return its line weight.
+eval_weight:
+    CMP #3
+    BEQ eval_weight_three
+    CMP #2
+    BEQ eval_weight_two
+    LDA #0
+    RTS
+eval_weight_two:
+    LDA #3
+    RTS
+eval_weight_three:
+    LDA #12
     RTS
 
 ; Clear board and column heights.
@@ -457,6 +548,12 @@ check_win:
     CLC
     ADC column
     STA win_index
+    ; The candidate must be the piece that was just placed. This also keeps
+    ; stale row/column values from being counted as the first piece in a run.
+    TAY
+    LDA board,Y
+    CMP player
+    BNE check_win_miss
     ; Four direction pairs: horizontal, vertical, diagonal down-right,
     ; diagonal down-left. Use bounded forward checks and then reverse checks.
     LDX #0
@@ -483,6 +580,7 @@ next_side:
     INX
     CPX #4
     BNE direction_loop
+check_win_miss:
     CLC
     RTS
 switch_side:
@@ -582,6 +680,18 @@ msg_bye:     .byte $0D,"GAME OVER",$0D,0
 dir_row: .byte 0,1,1,1
 dir_col: .byte 1,0,1,$FF
 cpu_order: .byte 3,2,4,1,5,0,6
+win_start:
+    .byte 0,1,2,3,7,8,9,10,14,15,16,17,21,22,23,24,28,29,30,31
+    .byte 35,36,37,38
+    .byte 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19
+    .byte 20
+    .byte 0,1,2,3,7,8,9,10,14,15,16,17
+    .byte 3,4,5,6,10,11,12,13,17,18,19,20
+win_step:
+    .byte 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+    .byte 7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7
+    .byte 8,8,8,8,8,8,8,8,8,8,8,8
+    .byte 6,6,6,6,6,6,6,6,6,6,6,6
 
 board:       .res 42,0
 heights:     .res 7,0
@@ -613,3 +723,10 @@ frame_best: .res 6,0
 frame_found: .res 6,0
 frame_column: .res 6,0
 frame_cell: .res 6,0
+eval_cpu: .byte 0
+eval_human: .byte 0
+eval_win: .byte 0
+eval_index: .byte 0
+eval_step: .byte 0
+eval_cc: .byte 0
+eval_hc: .byte 0
